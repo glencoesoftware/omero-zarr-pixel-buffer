@@ -18,18 +18,13 @@
 
 package com.glencoesoftware.omero.zarr;
 
-import com.github.benmanes.caffeine.cache.AsyncLoadingCache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import dev.zarr.zarrjava.ZarrException;
-import dev.zarr.zarrjava.core.Array;
-import dev.zarr.zarrjava.core.Group;
-import dev.zarr.zarrjava.store.StoreHandle;
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
-import java.util.Map;
+import java.nio.file.Paths;
+import java.util.regex.Pattern;
 import ome.api.IQuery;
 import ome.conditions.LockTimeout;
 import ome.io.nio.BackOff;
@@ -57,7 +52,9 @@ public class ZarrPixelsService extends ome.io.nio.PixelsService {
 
     public static final String NGFF_ENTITY_TYPE = "com.glencoesoftware.ngff:multiscales";
     public static final long NGFF_ENTITY_ID = 3;
-    public static final long NGFF_ENTITY_ID_ZARR_V3 = 4;
+
+    public static final Pattern SCHEME_REGEX =
+            Pattern.compile("^([A-Za-z][A-Za-z0-9+.-]+)://.*");
 
     /** Max Plane Width. */
     protected final Integer maxPlaneWidth;
@@ -65,76 +62,42 @@ public class ZarrPixelsService extends ome.io.nio.PixelsService {
     /** Max Plane Height. */
     protected final Integer maxPlaneHeight;
 
-    /** Zarr metadata and array cache size. */
-    private final long zarrCacheSize;
-
     /** Copy of private IQuery also provided to ome.io.nio.PixelsService. */
     private final IQuery iQuery;
 
-    /** Root path vs. Group cache. */
-    private final AsyncLoadingCache<ZarrPath, Group> zarrGroupCache;
+    /** Service wide Zarr node provider. */
+    private final ZarrNodeProvider zarrNodeProvider;
 
-    /** Array path vs. Array cache */
-    private final AsyncLoadingCache<ZarrPath, Array> zarrArrayCache;
-
-    /**
-     * Default constructor.
-     *
-     * @throws URISyntaxException       If something isn't right.
-     * @throws IllegalArgumentException If something isn't right.
-     */
+    /** Default constructor. */
     public ZarrPixelsService(String path, boolean isReadOnlyRepo, File memoizerDirectory,
         long memoizerWait, FilePathResolver resolver, BackOff backOff, TileSizes sizes,
-        IQuery iQuery, long zarrCacheSize, int maxPlaneWidth, int maxPlaneHeight)
-        throws IllegalArgumentException, URISyntaxException {
+        IQuery iQuery, long zarrCacheSize, int maxPlaneWidth, int maxPlaneHeight) {
         super(path, isReadOnlyRepo, memoizerDirectory, memoizerWait, resolver, backOff, sizes,
             iQuery);
-        this.zarrCacheSize = zarrCacheSize;
-        log.info("Zarr metadata and array cache size: {}", zarrCacheSize);
+        this.zarrNodeProvider = new ZarrNodeProvider(zarrCacheSize);
         this.maxPlaneWidth = maxPlaneWidth;
         this.maxPlaneHeight = maxPlaneHeight;
         this.iQuery = iQuery;
-        zarrGroupCache = Caffeine.newBuilder().maximumSize(this.zarrCacheSize)
-            .buildAsync(ZarrPixelsService::getZarrGroup);
-        zarrArrayCache = Caffeine.newBuilder().maximumSize(this.zarrCacheSize)
-            .buildAsync(ZarrPixelsService::getZarrArray);
     }
 
     /**
-     * Opens a Zarr group at the root path.
-     * To minimize the number of calls especially for Zarr groups stored
-     * remotely, this first tries to open a group compliant with version 3
-     * of the Zarr specification and falls back to version 2 of the Zarr
-     * specification.
+     * Converts an NGFF root string to a {@link URI}.
      *
-     * @param zp          Location of a multiscale Zarr group
-     * @return            Group including the metadata
+     * @param root NGFF directory root
+     * @return Fully initialized URI or <code>null</code> if the NGFF root
+     *     directory has not been specified in configuration.
+     * @throws URISyntaxException if the string is not a valid URI
+     * @throws IllegalArgumentException for any unsupported URI scheme
      */
-    public static dev.zarr.zarrjava.core.Group getZarrGroup(ZarrPath zp)
-        throws IOException, IllegalArgumentException, URISyntaxException {
-        StoreHandle handle = zp.store.getStoreHandle();
-        try {
-            return dev.zarr.zarrjava.v3.Group.open(handle);
-        } catch (IOException e) {
-            return dev.zarr.zarrjava.v2.Group.open(handle);
-        }
-    }
-
-    /**
-     * Opens a Zarr array at a given path.
-     *
-     * @param zp path to open a Zarr array from
-     * @return See above.
-     * @throws URISyntaxException       If something isn't right.
-     * @throws IllegalArgumentException If something isn't right.
-     */
-    public static Array getZarrArray(ZarrPath zp)
-        throws IOException, IllegalArgumentException, URISyntaxException, ZarrException {
-        StoreHandle handle = zp.store.getStoreHandle().resolve(zp.path.split("/"));
-        try {
-            return dev.zarr.zarrjava.v3.Array.open(handle);
-        } catch (IOException e) {
-            return dev.zarr.zarrjava.v2.Array.open(handle);
+    public static URI asUri(String root) throws URISyntaxException {
+        if (!SCHEME_REGEX.matcher(root).matches()) {
+            return Paths.get(root).toAbsolutePath().toUri();
+        } else {
+            if (root.startsWith("http") || root.startsWith("s3")) {
+                return new URI(root);
+            }
+            throw new IllegalArgumentException(
+                    "Unsupported URI scheme: " + root);
         }
     }
 
@@ -149,11 +112,7 @@ public class ZarrPixelsService extends ome.io.nio.PixelsService {
      *         or {@link NGFF_ENTITY_ID_ZARR_V3}.
      */
     public String getUri(IObject object) {
-        String uri = getUri(object, NGFF_ENTITY_TYPE, NGFF_ENTITY_ID);
-        if (uri == null) {
-            uri = getUri(object, NGFF_ENTITY_TYPE, NGFF_ENTITY_ID_ZARR_V3);
-        }
-        return uri;
+        return getUri(object, NGFF_ENTITY_TYPE, NGFF_ENTITY_ID);
     }
 
     /**
@@ -161,7 +120,7 @@ public class ZarrPixelsService extends ome.io.nio.PixelsService {
      *
      * @param object           loaded {@link Mask} or {@link Image} to check for a URI
      * @param targetEntityType expected entityType in the object {@link ExternalInfo}
-     * @param targetEntityId   expected entityType in the object {@link ExternalInfo}
+     * @param targetEntityId   expected entityId in the object {@link ExternalInfo}
      * @return the value of {@link ExternalInfo.lsid}, <code>null</code> if the object does not have
      *         an {@link ExternalInfo} with a valid {@link ExternalInfo.lsid} atttribute or if
      *         {@link ExternalInfo.entityType} is not equal to <code>targetEntityType</code> or if
@@ -207,13 +166,6 @@ public class ZarrPixelsService extends ome.io.nio.PixelsService {
             return null;
         }
 
-        if (targetEntityType == NGFF_ENTITY_TYPE
-            && targetEntityId == NGFF_ENTITY_ID
-            && uri.startsWith("s3://")) {
-            String toDecode = uri.replace("s3://", "");
-            // We need to URL decode the old-style NGFF LSIDs.
-            uri = "s3://" + URLDecoder.decode(toDecode, StandardCharsets.UTF_8);
-        }
         return uri;
     }
 
@@ -269,10 +221,9 @@ public class ZarrPixelsService extends ome.io.nio.PixelsService {
         if (root == null) {
             throw new IllegalArgumentException("No root for Mask:" + mask.getId());
         }
-        ZarrStore store = new ZarrStore(root);
-        log.info("Using ZarrStore: " + store);
-        return new ZarrPixelBuffer(pixels, store, maxPlaneWidth, maxPlaneHeight, zarrGroupCache,
-            zarrArrayCache);
+        return new ZarrPixelBuffer(
+                pixels, asUri(root), maxPlaneWidth, maxPlaneHeight,
+                zarrNodeProvider);
     }
 
     /**
@@ -297,10 +248,9 @@ public class ZarrPixelsService extends ome.io.nio.PixelsService {
                 return null;
             }
             try {
-                ZarrStore store = new ZarrStore(uri);
-                log.info("Using ZarrStore: " + store);
-                ZarrPixelBuffer v = new ZarrPixelBuffer(pixels, store, maxPlaneWidth,
-                    maxPlaneHeight, zarrGroupCache, zarrArrayCache);
+                ZarrPixelBuffer v = new ZarrPixelBuffer(
+                        pixels, asUri(uri), maxPlaneWidth, maxPlaneHeight,
+                        zarrNodeProvider);
                 log.info("Using OME-NGFF pixel buffer");
                 return v;
             } catch (Exception e) {
