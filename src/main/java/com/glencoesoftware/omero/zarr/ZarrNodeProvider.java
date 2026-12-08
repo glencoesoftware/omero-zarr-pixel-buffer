@@ -99,16 +99,17 @@ public class ZarrNodeProvider {
     }
 
     /**
-     * Resolves a sub-URI against a base URI using {@link URI#resolve(String)}
+     * Resolves a URI against a base URI using {@link URI#resolve(String)}
      * while also preserving the query and fragment strings.
      *
      * @param base URI to resolve against
-     * @param child The string to be parsed into a URI
+     * @param child The string to be parsed into a URI and resolved against
+     * <code>base</code>
      * @return The resulting URI
      */
-    public URI resolve(URI base, String child) {
+    public URI resolve(URI base, String uri) {
         StringBuilder builder = new StringBuilder();
-        builder.append(child);
+        builder.append(uri);
         String query = base.getRawQuery();
         if (query != null) {
             builder.append("?").append(query);
