@@ -32,6 +32,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.zarr.zarrjava.ZarrException;
+import dev.zarr.zarrjava.core.Attributes;
 import dev.zarr.zarrjava.store.FilesystemStore;
 import dev.zarr.zarrjava.store.HttpStore;
 import dev.zarr.zarrjava.store.S3Store;
@@ -362,6 +363,49 @@ public class ZarrNodeProviderTest {
         assertThrows(IllegalArgumentException.class, () -> {
             provider.getRoot(new URI("invalid://a/b"));
         });
+    }
+
+    @Test
+    public void testResolveDatasetUri() throws URISyntaxException {
+        Attributes attributes = new Attributes();
+        attributes.put("path", "0");
+        assertEquals(
+                new URI("s3://host/buck/a/b/0"),
+                provider.resolveDatasetUri(
+                        new URI("s3://host/buck/a/b"), attributes));
+    }
+
+    @Test
+    public void testResolveDatasetUriSpecialCharacters()
+            throws URISyntaxException {
+        Attributes attributes = new Attributes();
+        attributes.put("path", "0?#");
+        assertEquals(
+                new URI("s3://host/buck/a/b/0%3F%23"),
+                provider.resolveDatasetUri(
+                        new URI("s3://host/buck/a/b"), attributes));
+    }
+
+    @Test
+    public void testResolveDatasetUriWithSlashes()
+            throws URISyntaxException {
+        Attributes attributes = new Attributes();
+        attributes.put("path", "0/0");
+        assertEquals(
+                new URI("s3://host/buck/a/b/0/0"),
+                provider.resolveDatasetUri(
+                        new URI("s3://host/buck/a/b"), attributes));
+    }
+
+    @Test
+    public void testResolveDatasetUriWithSlashesAndSpecialCharacters()
+            throws URISyntaxException {
+        Attributes attributes = new Attributes();
+        attributes.put("path", "0#/0?");
+        assertEquals(
+                new URI("s3://host/buck/a/b/0%23/0%3F"),
+                provider.resolveDatasetUri(
+                        new URI("s3://host/buck/a/b"), attributes));
     }
 
 }

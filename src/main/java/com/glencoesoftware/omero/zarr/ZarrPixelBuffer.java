@@ -150,7 +150,7 @@ public class ZarrPixelBuffer implements PixelBuffer {
         }
         resolutionPaths = getDatasets()
                 .stream()
-                .map(this::resolveDatasetUri)
+                .map(v -> zarrNodeProvider.resolveDatasetUri(root, v))
                 .collect(Collectors.toList());
 
         getAxesOrder();
@@ -177,28 +177,6 @@ public class ZarrPixelBuffer implements PixelBuffer {
             setResolutionLevel(resolutionLevel);
             return getTileDirect(z, c, t, x, y, w, h, innerBuffer);
         });
-    }
-
-    /**
-     * Resolves a dataset against the <code>root</code> URI.
-     *
-     * @param dataset The dataset attributes
-     * @return See above.
-     */
-    protected URI resolveDatasetUri(Attributes dataset) {
-        Escaper escaper = UrlEscapers.urlPathSegmentEscaper();
-        StringBuilder builder = new StringBuilder();
-        String basePath = root.getRawPath();
-        builder.append(basePath);
-        if (!basePath.endsWith("/")) {
-            builder.append("/");
-        }
-        builder.append(
-            Stream.of(dataset.getString("path").split("/"))
-                .map(v -> escaper.escape(v))
-                .collect(Collectors.joining("/"))
-        );
-        return zarrNodeProvider.resolve(root, builder.toString());
     }
 
     /**

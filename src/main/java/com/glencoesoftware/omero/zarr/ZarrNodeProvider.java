@@ -21,8 +21,11 @@ package com.glencoesoftware.omero.zarr;
 import com.github.benmanes.caffeine.cache.AsyncLoadingCache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.base.Splitter;
+import com.google.common.escape.Escaper;
+import com.google.common.net.UrlEscapers;
 import dev.zarr.zarrjava.ZarrException;
 import dev.zarr.zarrjava.core.Array;
+import dev.zarr.zarrjava.core.Attributes;
 import dev.zarr.zarrjava.core.Group;
 import dev.zarr.zarrjava.store.FilesystemStore;
 import dev.zarr.zarrjava.store.HttpStore;
@@ -46,6 +49,7 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
@@ -432,6 +436,29 @@ public class ZarrNodeProvider {
     public Array getZarrArray(URI uri)
             throws InterruptedException, ExecutionException {
         return zarrArrayCache.get(uri).get();
+    }
+
+    /**
+     * Resolves a dataset against a root URI.
+     *
+     * @param root The root URI
+     * @param dataset The dataset attributes
+     * @return See above.
+     */
+    protected URI resolveDatasetUri(URI root, Attributes dataset) {
+        Escaper escaper = UrlEscapers.urlPathSegmentEscaper();
+        StringBuilder builder = new StringBuilder();
+        String basePath = root.getRawPath();
+        builder.append(basePath);
+        if (!basePath.endsWith("/")) {
+            builder.append("/");
+        }
+        builder.append(
+            Stream.of(dataset.getString("path").split("/"))
+                .map(v -> escaper.escape(v))
+                .collect(Collectors.joining("/"))
+        );
+        return resolve(root, builder.toString());
     }
 
 }
