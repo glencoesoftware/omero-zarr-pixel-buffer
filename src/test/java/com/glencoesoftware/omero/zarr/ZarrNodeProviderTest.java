@@ -45,6 +45,7 @@ import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
 
 /** Unit test for ZarrNodeProvider. */
 public class ZarrNodeProviderTest {
@@ -247,6 +248,15 @@ public class ZarrNodeProviderTest {
             .createS3Store(isNotNull(), eq("buck"), isNull());
         verify(provider)
             .createAwsCredentialsProvider(eq(Map.of("profile", "test= name")));
+    }
+
+    @Test
+    public void testS3GetStoreHandle() throws URISyntaxException {
+        S3Client s3client = provider.createS3Client("host", null);
+        S3Store store = provider.createS3Store(s3client, "buck", null);
+        StoreHandle v = provider.getStoreHandle(
+                store, new URI("s3://host/buck/a/0"));
+        assertArrayEquals(new String[] { "a/0" }, v.keys);
     }
 
     @Test
