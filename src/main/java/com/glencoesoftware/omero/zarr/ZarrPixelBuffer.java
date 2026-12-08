@@ -327,7 +327,26 @@ public class ZarrPixelBuffer implements PixelBuffer {
             throw new IllegalArgumentException("No multiscales metadata found");
         }
         String version = (String) multiscales.get(0).get("version");
-        Object axes = multiscales.get(0).get("axes");
+
+        if (version == "0.6") {
+            // we need to find the intrinsic coordinate system,
+            // which is best determined by the output field of the multiscale transformations
+            base_transform = multiscales.get(0).get("datasets").get(0).get("coordinateTransformations").get(0);
+            output_cs = (String) base_transform.get("output").get("name");
+
+            // Now iterate through all coordinate systems to find the one matching the output coordinate system
+            coordinate_systems = multiscales.get(0).get("coordinateSystems");
+            for (Map<String, Object> cs : coordinate_systems) {
+                if (output_cs.get("name").equals(cs.get("name"))) {
+                    intrinsic_cs = cs;
+                    break;
+                }
+            }
+
+            Object axes = intrinsic_cs.get("axes");
+        } else {
+            Object axes = multiscales.get(0).get("axes");
+        }
         if (axes == null) {
             // The axes metadata was introduced in version 0.3 of the
             // OME-Zarr specification. Prior to this, all arrays were
