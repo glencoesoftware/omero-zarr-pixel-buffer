@@ -20,6 +20,8 @@ package com.glencoesoftware.omero.zarr;
 
 import com.github.benmanes.caffeine.cache.AsyncLoadingCache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.google.common.escape.Escaper;
+import com.google.common.net.UrlEscapers;
 import dev.zarr.zarrjava.ZarrException;
 import dev.zarr.zarrjava.core.Array;
 import dev.zarr.zarrjava.core.ArrayMetadata;
@@ -29,6 +31,7 @@ import dev.zarr.zarrjava.v3.codec.Codec;
 import dev.zarr.zarrjava.v3.codec.core.ShardingIndexedCodec;
 import java.awt.Dimension;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -39,7 +42,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ExecutionException;
+import java.util.stream.Collectors;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 import loci.formats.FormatTools;
 import ome.io.nio.DimensionsOutOfBoundsException;
 import ome.io.nio.PixelBuffer;
@@ -58,8 +63,8 @@ public class ZarrPixelBuffer implements PixelBuffer {
     /** Reference to the pixels. */
     private final Pixels pixels;
 
-    /** Root of the OME-NGFF multiscale we are operating on. */
-    private final ZarrStore root;
+    /** Root of the OME-Zarr multiscale we are operating on. */
+    private final URI root;
 
     /** Requested resolution level. */
     private int resolutionLevel;
@@ -73,8 +78,8 @@ public class ZarrPixelBuffer implements PixelBuffer {
     /** Max Plane Height. */
     private final Integer maxPlaneHeight;
 
-    /** Zarr attributes present on the root group. */
-    private final Map<String, Object> rootGroupAttributes;
+    /** OME-Zarr attributes present on the root group. */
+    private final Attributes rootGroupAttributes;
 
     /** Zarr array corresponding to the current resolution level. */
     private Array array;
@@ -87,12 +92,6 @@ public class ZarrPixelBuffer implements PixelBuffer {
     /** { resolutionLevel, z, c, t, x, y, w, h } vs. tile byte array cache. */
     private final AsyncLoadingCache<List<Integer>, byte[]> tileCache;
 
-    /** Root path vs. metadata cache. */
-    private final AsyncLoadingCache<ZarrPath, Group> zarrGroupCache;
-
-    /** Array path vs. ZarrArray cache. */
-    private final AsyncLoadingCache<ZarrPath, Array> zarrArrayCache;
-
     /** Supported axes, X and Y are essential. */
     public enum Axis {
         X, Y, Z, C, T;
@@ -101,8 +100,11 @@ public class ZarrPixelBuffer implements PixelBuffer {
     /** Maps axes to their corresponding indexes. */
     private Map<Axis, Integer> axesOrder;
 
-    /** Zarr dataset paths for the different resolutions (index == resolution).  */
-    private String[] resolutionPaths;
+    /** Zarr dataset paths for the different resolutions (index == resolution). */
+    private List<URI> resolutionPaths;
+
+    /** Service wide Zarr node provider. */
+    private final ZarrNodeProvider zarrNodeProvider;
 
     /**
      * Default constructor.
@@ -110,34 +112,46 @@ public class ZarrPixelBuffer implements PixelBuffer {
      * @param pixels Pixels metadata for the pixel buffer
      * @param root   The root of this buffer
      */
-    public ZarrPixelBuffer(Pixels pixels, ZarrStore root, Integer maxPlaneWidth,
-        Integer maxPlaneHeight, AsyncLoadingCache<ZarrPath, Group> zarrGroupCache,
-        AsyncLoadingCache<ZarrPath, Array> zarrArrayCache) throws IOException, ZarrException {
+    public ZarrPixelBuffer(Pixels pixels, URI root, Integer maxPlaneWidth,
+        Integer maxPlaneHeight, ZarrNodeProvider zarrNodeProvider)
+                throws IOException {
         log.info("Creating ZarrPixelBuffer");
         this.pixels = pixels;
         this.root = root;
-        this.zarrGroupCache = zarrGroupCache;
-        this.zarrArrayCache = zarrArrayCache;
+        this.zarrNodeProvider = zarrNodeProvider;
+        Group zarrGroup;
         try {
-            Group zarrGroup = this.zarrGroupCache.get(new ZarrPath(root, "")).get();
-            Attributes groupAttributes = zarrGroup.metadata().attributes();
-            if (zarrGroup instanceof dev.zarr.zarrjava.v2.Group) {
-                rootGroupAttributes = groupAttributes;
-            } else {
-                if (!groupAttributes.containsKey("ome")) {
-                    throw new IllegalArgumentException("Missing 'ome'!");
-                }
-                rootGroupAttributes = Utils.castToStringObjectMap(groupAttributes.get("ome"));
-            }
+            zarrGroup = zarrNodeProvider.getZarrGroup(root);
         } catch (ExecutionException | InterruptedException e) {
             throw new IOException(e);
         }
-        if (!rootGroupAttributes.containsKey("multiscales")) {
+        Attributes groupAttributes;
+        try {
+            groupAttributes = zarrGroup.metadata().attributes();
+        } catch (ZarrException e) {
+            // Will only throw if the Zarr group attributes have not been set,
+            // should not happen with "correct" usage
+            throw new IllegalArgumentException(e);
+        }
+        if (zarrGroup instanceof dev.zarr.zarrjava.v2.Group) {
+            rootGroupAttributes = groupAttributes;
+        } else {
+            if (!groupAttributes.containsKey("ome")) {
+                throw new IllegalArgumentException("Missing 'ome'!");
+            }
+            rootGroupAttributes = groupAttributes.getAttributes("ome");
+        }
+        if (!rootGroupAttributes.containsKey("multiscales")
+                || getMultiscalesMetadata().isEmpty()) {
             throw new IllegalArgumentException("Missing multiscales metadata!");
         }
         if (rootGroupAttributes.containsKey("version")) {
-            log.info("NGFF version: " + rootGroupAttributes.get("version"));
+            log.info("OME-Zarr version: " + rootGroupAttributes.get("version"));
         }
+        resolutionPaths = getDatasets()
+                .stream()
+                .map(v -> zarrNodeProvider.resolveDatasetUri(root, v))
+                .collect(Collectors.toList());
 
         getAxesOrder();
         this.resolutionLevels = this.getResolutionLevels();
@@ -263,10 +277,9 @@ public class ZarrPixelBuffer implements PixelBuffer {
      * @return See above.
      */
     private int[] getChunks(int resolutionLevel) {
-        Map<String, String> dataset = getDatasets().get(resolutionLevel);
         try {
-            Array array = zarrArrayCache.get(
-                    new ZarrPath(root, dataset.get("path"))).get();
+            Array array = zarrNodeProvider.getZarrArray(
+                    resolutionPaths.get(resolutionLevel));
             ArrayMetadata metadata = array.metadata();
             int[] chunkShape = metadata.chunkShape();
             if (array instanceof dev.zarr.zarrjava.v3.Array) {
@@ -295,6 +308,17 @@ public class ZarrPixelBuffer implements PixelBuffer {
         }
     }
 
+    private Attributes asAttributes(Object v) {
+        if (v instanceof Map) {
+            // JSON dictionaries are always <String, Object> as guaranteed by
+            // Jackson data binding in zarr-java.
+            @SuppressWarnings("unchecked")
+            Attributes attributes = new Attributes((Map<String, Object>) v);
+            return attributes;
+        }
+        throw new IllegalArgumentException("Value is not a Map");
+    }
+
     /**
      * Retrieves the datasets metadata of the first multiscale from the root group attributes.
      *
@@ -302,14 +326,11 @@ public class ZarrPixelBuffer implements PixelBuffer {
      * @see #getRootGroupAttributes()
      * @see #getMultiscalesMetadata()
      */
-    public List<Map<String, String>> getDatasets() {
-        List<Map<String, Object>> tmp = getMultiscalesMetadata();
-        if (tmp.isEmpty()) {
-            throw new IllegalArgumentException("No multiscales metadata found");
-        }
-        Map<String, Object> multiscales = tmp.get(0);
-        Object datasets = multiscales.get("datasets");
-        return Utils.castToListOfStringMap(datasets);
+    public List<Attributes> getDatasets() {
+        return getMultiscalesMetadata().get(0).getList("datasets")
+            .stream()
+            .map(this::asAttributes)
+            .collect(Collectors.toList());
     }
 
     /**
@@ -322,13 +343,12 @@ public class ZarrPixelBuffer implements PixelBuffer {
             return axesOrder;
         }
         axesOrder = new HashMap<Axis, Integer>();
-        List<Map<String, Object>> multiscales = getMultiscalesMetadata();
-        if (multiscales.isEmpty()) {
-            throw new IllegalArgumentException("No multiscales metadata found");
+        Attributes multiscales = getMultiscalesMetadata().get(0);
+        String version = null;
+        if (multiscales.containsKey("version")) {
+            version = multiscales.getString("version");
         }
-        String version = (String) multiscales.get(0).get("version");
-        Object axes = multiscales.get(0).get("axes");
-        if (axes == null) {
+        if (!multiscales.containsKey(("axes"))) {
             // The axes metadata was introduced in version 0.3 of the
             // OME-Zarr specification. Prior to this, all arrays were
             // 5 dimensional with dimensions TCZYX
@@ -341,9 +361,12 @@ public class ZarrPixelBuffer implements PixelBuffer {
             axesOrder.put(Axis.Y, 3);
             axesOrder.put(Axis.X, 4);
         } else {
-            List<Map<String, Object>> axesData = Utils.castToListOfObjectMap(axes);
-            for (int i = 0; i < axesData.size(); i++) {
-                Map<String, Object> axis = axesData.get(i);
+            List<Attributes> axes = multiscales.getList("axes")
+                    .stream()
+                    .map(this::asAttributes)
+                    .collect(Collectors.toList());
+            for (int i = 0; i < axes.size(); i++) {
+                Attributes axis = axes.get(i);
                 String name = axis.get("name").toString().toUpperCase();
                 try {
                     axesOrder.put(Axis.valueOf(name), i);
@@ -366,9 +389,11 @@ public class ZarrPixelBuffer implements PixelBuffer {
      * @see #getRootGroupAttributes()
      * @see #getDatasets()
      */
-    public List<Map<String, Object>> getMultiscalesMetadata() {
-        Object multiscales = rootGroupAttributes.get("multiscales");
-        return Utils.castToListOfObjectMap(multiscales);
+    public List<Attributes> getMultiscalesMetadata() {
+        return rootGroupAttributes.getList("multiscales")
+                .stream()
+                .map(this::asAttributes)
+                .collect(Collectors.toList());
     }
 
     /**
@@ -882,25 +907,7 @@ public class ZarrPixelBuffer implements PixelBuffer {
 
     @Override
     public int getResolutionLevels() {
-        return getResolutionPaths().length;
-    }
-
-    /**
-     * Returns the paths to each resolution level in the Zarr array.
-     *
-     * @return array of resolution paths
-     */
-    public String[] getResolutionPaths() {
-        if (resolutionPaths != null) {
-            return resolutionPaths;
-        }
-
-        List<Map<String, String>> datasets = getDatasets();
-        resolutionPaths = new String[datasets.size()];
-        for (int i = 0; i < datasets.size(); i++) {
-            resolutionPaths[i] = datasets.get(i).get("path").toString();
-        }
-        return resolutionPaths;
+        return resolutionPaths.size();
     }
 
     @Override
@@ -922,11 +929,10 @@ public class ZarrPixelBuffer implements PixelBuffer {
 
         Map<Integer, Integer> tmpMap = new HashMap<>();
         try {
-            String resPath = getResolutionPaths()[this.resolutionLevel];
-            array = zarrArrayCache.get(new ZarrPath(root,
-                resPath)).get();
-            Array fullResolutionArray = zarrArrayCache.get(
-                new ZarrPath(root, getResolutionPaths()[0])).get();
+            array = zarrNodeProvider.getZarrArray(
+                    resolutionPaths.get(this.resolutionLevel));
+            Array fullResolutionArray = zarrNodeProvider.getZarrArray(
+                    resolutionPaths.get(0));
 
             if (axesOrder.containsKey(Axis.Z)) {
                 // map each Z index in the full resolution array
