@@ -330,13 +330,13 @@ public class ZarrNodeProvider {
     }
 
     /**
-     * Gets a Zarr {@link StoreHandle} for a given URI using one of the root
-     * stores computed by this class.
+     * Gets a Zarr {@link StoreHandle} for a given URI and {@link Store}..
      *
-     * @param uri The URI to the {@link Node} within the {@link Store}.
+     * @param store The store the URI is within
+     * @param uri The URI to the {@link Node} within the <code>store</code>
      * @return See above.
      */
-    protected StoreHandle getStoreHandle(URI uri) {
+    protected StoreHandle getStoreHandle(Store store, URI uri) {
         String scheme = uri.getScheme();
         String child;
         if ("file".equals(scheme)) {
@@ -357,7 +357,18 @@ public class ZarrNodeProvider {
                     .map(v -> URLDecoder.decode(v, StandardCharsets.UTF_8))
                     .collect(Collectors.joining("/"));
         }
-        return getZarrStore(getRoot(uri)).resolve(child.replaceAll("/+$", ""));
+        return store.resolve(child.replaceAll("/+$", ""));
+    }
+
+    /**
+     * Gets a Zarr {@link StoreHandle} for a given URI using one of the root
+     * stores computed by this class.
+     *
+     * @param uri The URI to the {@link Node} within the {@link Store}.
+     * @return See above.
+     */
+    protected StoreHandle getStoreHandle(URI uri) {
+        return getStoreHandle(getZarrStore(getRoot(uri)), uri);
     }
 
     /**
