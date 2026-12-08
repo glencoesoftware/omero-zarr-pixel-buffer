@@ -103,8 +103,8 @@ public class ZarrNodeProvider {
      * while also preserving the query and fragment strings.
      *
      * @param base URI to resolve against
-     * @param child The string to be parsed into a URI and resolved against
-     * <code>base</code>
+     * @param uri The string to be parsed into a URI and resolved against
+     *     <code>base</code>
      * @return The resulting URI
      */
     public URI resolve(URI base, String uri) {

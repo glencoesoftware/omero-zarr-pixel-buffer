@@ -181,6 +181,7 @@ public class ZarrPixelBuffer implements PixelBuffer {
 
     /**
      * Resolves a dataset against the <code>root</code> URI.
+     *
      * @param dataset The dataset attributes
      * @return See above.
      */
