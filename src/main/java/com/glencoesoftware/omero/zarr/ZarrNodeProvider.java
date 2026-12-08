@@ -439,7 +439,7 @@ public class ZarrNodeProvider {
     }
 
     /**
-     * Resolves a dataset against a root URI.
+     * Resolves an OME-Zarr multiscales dataset against a root URI.
      *
      * @param root The root URI
      * @param dataset The dataset attributes
