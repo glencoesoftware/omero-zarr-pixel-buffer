@@ -224,6 +224,7 @@ public class ZarrNodeProvider {
 
         // Prepare credentials provider
         Map<String, String> params = parseParams(query);
+        log.info("Creating S3Client for host '{}' and query '{}'", host, query);
         return S3Client.builder()
                 .httpClientBuilder(
                         UrlConnectionHttpClient.builder()
@@ -246,6 +247,7 @@ public class ZarrNodeProvider {
      */
     protected FilesystemStore createFilesystemStore(Path path) {
         // Does Paths.get(...) under the hood
+        log.info("Creating FilesystemStore for: {}", path);
         return new FilesystemStore(path);
     }
 
@@ -257,6 +259,7 @@ public class ZarrNodeProvider {
      */
     protected HttpStore createHttpStore(URI uri) {
         // Uses OkHttpClient which handles encoded/non-encoded URLs
+        log.info("Creating HttpStore for: {}", uri);
         return new HttpStore(uri.toString());
     }
 
@@ -270,6 +273,8 @@ public class ZarrNodeProvider {
      */
     protected S3Store createS3Store(
             S3Client s3client, String bucketName, String prefix) {
+        log.info("Creating S3Store for bucket '{}' and prefix '{}'",
+                bucketName, prefix);
         return new S3Store(s3client, bucketName, null);
     }
 
