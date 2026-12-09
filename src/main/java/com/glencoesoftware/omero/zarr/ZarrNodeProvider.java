@@ -275,7 +275,7 @@ public class ZarrNodeProvider {
             S3Client s3client, String bucketName, String prefix) {
         log.info("Creating S3Store for bucket '{}' and prefix '{}'",
                 bucketName, prefix);
-        return new S3Store(s3client, bucketName, null);
+        return new S3Store(s3client, bucketName, prefix);
     }
 
     /**
