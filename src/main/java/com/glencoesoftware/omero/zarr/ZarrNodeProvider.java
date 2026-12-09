@@ -57,6 +57,7 @@ import software.amazon.awssdk.auth.credentials.AwsCredentialsProviderChain;
 import software.amazon.awssdk.auth.credentials.InstanceProfileCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.ProfileCredentialsProvider;
 import software.amazon.awssdk.awscore.util.AwsHostNameUtils;
+import software.amazon.awssdk.http.SdkHttpClient;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -204,15 +205,28 @@ public class ZarrNodeProvider {
     }
 
     /**
+     * Creates an {@link SdkHttpClient} for use when creating an
+     * {@link S3Client}.
+     *
+     * @return See above.
+     * @see #createS3Client()
+     */
+    protected SdkHttpClient createSdkHttpClient() {
+        return UrlConnectionHttpClient.builder()
+            .socketTimeout(Duration.ofMinutes(5))
+            .build();
+    }
+
+    /**
      * Creates an {@link S3Client} and checks that no AWS SDK credentials are
      * explicitly set.
      *
      * @param host The endpoint URI or hostname
      * @param query Any URL encoded, stringified query parameters
      * @return See above.
+     * @see #createSdkHttpClient()
      */
     protected S3Client createS3Client(String host, String query) {
-        Region region = getRegion(host);
         URI endpoint;
         try {
             endpoint = new URI("https://" + host); 
@@ -223,12 +237,11 @@ public class ZarrNodeProvider {
         assertNoAwsSystemEnvCredentials();
 
         // Prepare credentials provider
+        Region region = getRegion(host);
         Map<String, String> params = parseParams(query);
         log.info("Creating S3Client for host '{}' and query '{}'", host, query);
         return S3Client.builder()
-                .httpClientBuilder(
-                        UrlConnectionHttpClient.builder()
-                        .socketTimeout(Duration.ofMinutes(5)))
+                .httpClient(createSdkHttpClient())
                 .endpointOverride(endpoint)
                 .region(region)
                 .serviceConfiguration(
