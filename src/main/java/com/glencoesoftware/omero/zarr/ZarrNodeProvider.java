@@ -64,15 +64,15 @@ import software.amazon.awssdk.services.s3.S3Configuration;
 
 /**
  * Central provider of zarr-java {@link dev.zarr.zarrjava.core.Node} instances
- * for use within by the singleton {@link ZarrPixelsService} on behalf of
- * multiple instances of {@link ZarrPixelBuffer}.
+ * for use by the singleton {@link ZarrPixelsService} on behalf of multiple
+ * instances of {@link ZarrPixelBuffer}.
  */
 public class ZarrNodeProvider {
 
     private static final org.slf4j.Logger log =
             LoggerFactory.getLogger(ZarrNodeProvider.class);
 
-    /** Zarr metadata and array cache size. */
+    /** Group and Array cache size. */
     private final long zarrCacheSize;
 
     /** Group path vs. Group cache. */
@@ -81,7 +81,7 @@ public class ZarrNodeProvider {
     /** Array path vs. Array cache. */
     private final AsyncLoadingCache<URI, Array> zarrArrayCache;
 
-    /** Zarr stores this provider knows about. */
+    /** Stores this provider knows about. */
     private final ConcurrentHashMap<URI, Store> zarrStores =
             new ConcurrentHashMap<URI, Store>();
 
@@ -104,11 +104,11 @@ public class ZarrNodeProvider {
 
     /**
      * Resolves a URI against a base URI using {@link URI#resolve(String)}
-     * while also preserving the query and fragment strings.
+     * while also preserving the raw URL encoded query and fragment strings.
      *
      * @param base URI to resolve against
      * @param uri The string to be parsed into a URI and resolved against
-     *     <code>base</code>
+     *     <code>base</code>; must be URL encoded
      * @return The resulting URI
      */
     public URI resolve(URI base, String uri) {
@@ -138,7 +138,7 @@ public class ZarrNodeProvider {
     }
 
     /**
-     * Throws a {@link RuntimeException} if any of he various AWS SDK
+     * Throws a {@link RuntimeException} if any of the various AWS SDK
      * environment variables (ex. <code>AWS_ACCESS_KEY_ID</code>) or system
      * properties (ex. <code>aws.accessKeyId</code>) are populated.
      */
@@ -239,7 +239,7 @@ public class ZarrNodeProvider {
     }
 
     /**
-     * Creates a {@link FilesystemStore} at a given root path.
+     * Creates a {@link FilesystemStore} for a given root path.
      *
      * @param path The root
      * @return See above.
@@ -250,7 +250,7 @@ public class ZarrNodeProvider {
     }
 
     /**
-     * Creates a {@link HttpStore} at a given root URI.
+     * Creates a {@link HttpStore} for a given root URI.
      *
      * @param uri The root
      * @return See above.
@@ -345,7 +345,9 @@ public class ZarrNodeProvider {
         String child;
         if ("file".equals(scheme)) {
             // Relativizing Path against Path as we have no guarantee that when
-            // we use URIs that the bases will stay the same.
+            // we use URIs that the bases will stay the same.  If a directory
+            // is known to exist it is also possible that trailing slashes may
+            // be added.
             Path asPath = Paths.get(uri);
             Path root = asPath.getRoot();
             child = root.relativize(asPath).toString();
