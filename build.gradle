@@ -6,7 +6,7 @@ plugins {
 }
 
 group = 'com.glencoesoftware.omero'
-version = '0.8.0-rc2'
+version = '0.8.0-SNAPSHOT'
 
 compileJava {
     options.release = 11
