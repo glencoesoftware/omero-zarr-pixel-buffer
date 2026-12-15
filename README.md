@@ -53,7 +53,7 @@ An OMERO Image or Mask object can be associated to Zarr by setting its
 with the following properties:
 
 -   `entityType` must be set to `com.glencoesoftware.ngff:multiscales`
--   `entityId` must be set to `3` or `4` (see below)
+-   `entityId` must be set to `3` (see below)
 -   `lsid` must be set to the path of the Zarr group describing the
      [multiscales](https://ngff.openmicroscopy.org/specifications/0.5/index.html#multiscales-metadata)
      Zarr group corresponding to the image or the label image:
@@ -66,10 +66,17 @@ with the following properties:
       for the list of the regional AWS S3 endpoints, <bucket> is the bucket name
       and `<prefix>` is the prefix to the Zarr group containing the multiscales image
       e.g. `s3://s3.us-east-1.amazonaws.com/gs-public-zarr-archive/CMU-1.ome.zarr/0`.
-      If the `entityId` is set to `3`, the URI stored in the `lsid` attribute must
-      be percent-encoded as defined in [RFC3986](https://datatracker.ietf.org/doc/html/rfc3986).
-      If the `entityId` is set to `4`, the URI stored in the `lsid` attribute must
-      be decoded as defined in [RFC3986](https://datatracker.ietf.org/doc/html/rfc3986).
+      The URI stored in the `lsid` attribute must be percent-encoded as defined in
+      [RFC3986](https://datatracker.ietf.org/doc/html/rfc3986).
+
+There was a limited time set of 0.7.x releases of the pixel buffer which
+supported an `entityId` of `4` where the `lsid` URI was expected to __not__
+be encoded.  These releases are no longer supported and have been superceded
+by the 0.8.x line which restores the requirement for URI encoding.
+
+`lsid` URIs of the `http(s)` scheme are currently __EXPERIMENTAL__.  Their
+structure, encoding, and the implementation details around them are subject
+to change at any time.
 
 When reading Zarr data from a S3 location, the pixel buffer will look for
 [credentials](https://docs.aws.amazon.com/sdk-for-java/latest/developer-guide/credentials.html)
