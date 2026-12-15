@@ -20,15 +20,13 @@ package com.glencoesoftware.omero.zarr;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.github.benmanes.caffeine.cache.Caffeine;
 import com.glencoesoftware.bioformats2raw.Converter;
 import com.glencoesoftware.bioformats2raw.SupportedVersions;
-import com.glencoesoftware.omero.zarr.ZarrPixelBuffer.Axis;
 import dev.zarr.zarrjava.ZarrException;
+import dev.zarr.zarrjava.core.Attributes;
 import java.io.File;
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -37,7 +35,6 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,14 +45,11 @@ import loci.formats.in.FakeReader;
 import ome.io.nio.DimensionsOutOfBoundsException;
 import ome.model.core.Pixels;
 import ome.model.enums.DimensionOrder;
-import ome.xml.model.enums.PixelType;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
 
 /** Unit tests for ZarrPixelBuffer. */
@@ -70,11 +64,12 @@ public class ZarrPixelBufferTest {
     }
 
     /** Constructor. */
-    public ZarrPixelBuffer createPixelBuffer(Pixels pixels, ZarrStore store, Integer maxPlaneWidth,
-        Integer maxPlaneHeight) throws IOException, ZarrException {
-        return new ZarrPixelBuffer(pixels, store, maxPlaneWidth, maxPlaneHeight,
-            Caffeine.newBuilder().maximumSize(0).buildAsync(ZarrPixelsService::getZarrGroup),
-            Caffeine.newBuilder().maximumSize(0).buildAsync(ZarrPixelsService::getZarrArray));
+    public ZarrPixelBuffer createPixelBuffer(
+            Pixels pixels, Path root, Integer maxPlaneWidth,
+            Integer maxPlaneHeight) throws IOException, ZarrException {
+        return new ZarrPixelBuffer(
+                pixels, root.toUri(), maxPlaneWidth, maxPlaneHeight,
+                new ZarrNodeProvider(0));
     }
 
     /**
@@ -360,9 +355,9 @@ public class ZarrPixelBufferTest {
             String pixelType, SupportedVersions version)
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(sizeT, sizeC, sizeZ, sizeY, sizeX, pixelType, version);
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, sizeX, sizeY, sizeZ, sizeC, sizeT, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, sizeX, sizeY)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), sizeX, sizeY)) {
             assertPixels(zpb, sizeX, sizeY, sizeZ, sizeC, sizeT, pixelType, "XYZCT");
         }
     }
@@ -377,9 +372,9 @@ public class ZarrPixelBufferTest {
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(
             sizeT, sizeC, sizeZ, sizeY, sizeX, pixelType, version, "--compact");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, sizeX, sizeY, sizeZ, sizeC, sizeT, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, sizeX, sizeY)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), sizeX, sizeY)) {
             assertPixels(zpb, sizeX, sizeY, sizeZ, sizeC, sizeT, pixelType, "XYZCT");
         }
     }
@@ -395,9 +390,9 @@ public class ZarrPixelBufferTest {
         Path output = writeTestZarr(
             sizeT, sizeC, sizeZ, sizeY, sizeX, pixelType, version,
             "--scale-format-string", "%d/scale%d'");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, sizeX, sizeY, sizeZ, sizeC, sizeT, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, sizeX, sizeY)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), sizeX, sizeY)) {
             assertPixels(zpb, sizeX, sizeY, sizeZ, sizeC, sizeT, pixelType, "XYZCT");
         }
     }
@@ -429,9 +424,9 @@ public class ZarrPixelBufferTest {
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(
             sizeT, sizeC, sizeZ, sizeY, sizeX, pixelType, version, "--dimension-order", order);
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, sizeX, sizeY, sizeZ, sizeC, sizeT, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, sizeX, sizeY)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), sizeX, sizeY)) {
             assertPixels(zpb, sizeX, sizeY, sizeZ, sizeC, sizeT, pixelType, order);
         }
     }
@@ -473,9 +468,9 @@ public class ZarrPixelBufferTest {
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(
             sizeT, sizeC, sizeZ, sizeY, sizeX, pixelType, version, "--compression", compression);
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, sizeX, sizeY, sizeZ, sizeC, sizeT, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, sizeX, sizeY)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), sizeX, sizeY)) {
             assertPixels(zpb, sizeX, sizeY, sizeZ, sizeC, sizeT, pixelType, "XYZCT");
         }
     }
@@ -511,9 +506,9 @@ public class ZarrPixelBufferTest {
             "--shard-height", String.valueOf(1),
             "--shard-depth", String.valueOf(1),
             "--no-tiles");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, sizeX, sizeY, 4, 1, 1, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, 1024, 1024)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
             int[][] chunks = zpb.getChunks();
             assertEquals(chunks.length, resolutions);
             for (int resolution = 0; resolution < resolutions; resolution++) {
@@ -563,9 +558,9 @@ public class ZarrPixelBufferTest {
             "--chunk-depth", String.valueOf(chunkDepth),
             "--shard-depth", String.valueOf(shardDepth),
             "--no-tiles");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, sizeX, sizeY, 4, 1, 1, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, 1024, 1024)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
             int[][] chunks = zpb.getChunks();
             assertEquals(chunks.length, resolutions);
             for (int resolution = 0; resolution < resolutions; resolution++) {
@@ -611,9 +606,9 @@ public class ZarrPixelBufferTest {
         }
         Path output = writeTestZarr(
             1, 3, 1, 1024, 2048, "uint8", version, args.toArray(new String[]{}));
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, 2048, 1024, 3, 2, 1, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, 1024, 1024)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
             List<List<Integer>> expected = new ArrayList<List<Integer>>();
             for (int resolution = 0; resolution < resolutions; resolution++) {
                 int scale = (int) Math.pow(2, resolution);
@@ -621,7 +616,7 @@ public class ZarrPixelBufferTest {
             }
             assertEquals(expected, zpb.getResolutionDescriptions());
 
-            List<Map<String, String>> datasets = zpb.getDatasets();
+            List<Attributes> datasets = zpb.getDatasets();
             assertEquals(datasets.size(), resolutions);
             assertEquals(zpb.getResolutionLevels(), resolutions);
             List<Map<String, Object>> transformations  = new ArrayList<Map<String, Object>>();;
@@ -663,9 +658,9 @@ public class ZarrPixelBufferTest {
     public void testCheckBounds(SupportedVersions version)
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(1, 2, 3, 512, 2048, "uint8", version, "--no-tiles");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, 2048, 512, 3, 2, 1, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, 1024, 1024)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
             zpb.checkBounds(0, 0, 0, 0, 0);
             zpb.checkBounds(2047, 511, 2, 1, 0);
             assertThrows(DimensionsOutOfBoundsException.class, () -> {
@@ -707,10 +702,10 @@ public class ZarrPixelBufferTest {
     public void testGetTileLargerThanImage(SupportedVersions version)
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(1, 1, 1, 10, 10, "uint8", version, "--no-tiles");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, 10, 10, 1, 1, 1, "", null);
         DimensionsOutOfBoundsException exception;
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, 1024, 1024)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
             zpb.getTile(0, 0, 0, 0, 0, 10, 10);
             exception = assertThrows(DimensionsOutOfBoundsException.class, () -> {
                 zpb.getTile(0, 0, 0, 0, 0, 11, 10);
@@ -737,10 +732,10 @@ public class ZarrPixelBufferTest {
     public void testGetTileExceedsMinMax(SupportedVersions version)
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(1, 1, 1, 10, 10, "uint8", version, "--no-tiles");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, 10, 10, 1, 1, 1, "", null);
         IllegalArgumentException exception;
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, 5, 5)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), 5, 5)) {
             zpb.getTile(0, 0, 0, 0, 0, 5, 5);
             exception = assertThrows(IllegalArgumentException.class, () -> {
                 zpb.getTile(0, 0, 0, 0, 0, 6, 5);
@@ -759,10 +754,10 @@ public class ZarrPixelBufferTest {
     public void testGetTileIntegerOverflow(SupportedVersions version)
             throws IOException, URISyntaxException, ZarrException {
         Path output = writeTestZarr(1, 1, 1, 50000, 50000, "uint16", version, "--no-tiles");
-        ZarrStore store = new ZarrStore(output.resolve("0").toString());
         Pixels pixels = new Pixels(null, null, 50000, 50000, 1, 1, 1, "", null);
         IllegalArgumentException exception;
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, store, 1024, 1024)) {
+        try (ZarrPixelBuffer zpb =
+                createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
             exception = assertThrows(IllegalArgumentException.class, () -> {
                 zpb.getTile(0, 0, 0, 0, 0, 50000, 50000);
             });
