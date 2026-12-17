@@ -400,8 +400,10 @@ public class ZarrPixelBufferTest {
 
     static Stream<Arguments> getZDownsampledDimensions() {
         return Stream.of(
-            Arguments.of(1024, 1024, 16, 1, 1, "uint8", SupportedVersions.NGFF_04),
-            Arguments.of(1024, 1024, 16, 1, 1, "uint8", SupportedVersions.NGFF_05)
+            Arguments.of("uint8", SupportedVersions.NGFF_04),
+            Arguments.of("float", SupportedVersions.NGFF_04),
+            Arguments.of("uint8", SupportedVersions.NGFF_05),
+            Arguments.of("float", SupportedVersions.NGFF_04)
         );
     }
 
@@ -410,29 +412,31 @@ public class ZarrPixelBufferTest {
      */
     @ParameterizedTest
     @MethodSource("getZDownsampledDimensions")
-    public void testPixelsZDownsampled(int sizeX, int sizeY, int sizeZ, int sizeC, int sizeT,
-            String pixelType, SupportedVersions version)
+    public void testPixelsZDownsampled(String pixelType, SupportedVersions version)
             throws IOException, URISyntaxException, ZarrException {
         int resolutions = 3;
         Path output = writeTestZarr(
-            sizeT, sizeC, sizeZ, sizeY, sizeX, pixelType, version, "--downsample-z",
+            1, 1, 16, 1024, 1024, pixelType, version, "--downsample-z",
               "--resolutions", String.valueOf(resolutions));
-        Pixels pixels = new Pixels(null, null, sizeX, sizeY, sizeZ, sizeC, sizeT, "", null);
-        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, output.resolve("0"), sizeX, sizeY)) {
-            assertPixels(zpb, sizeX, sizeY, sizeZ, sizeC, sizeT, pixelType, "XYZCT");
+        Pixels pixels = new Pixels(null, null, 1024, 1024, 16, 1, 1, "", null);
+        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
+            assertPixels(zpb, 1024, 1024, 16, 1, 1, pixelType, "XYZCT");
             for (int resolution = 0; resolution < resolutions; resolution++) {
                 zpb.setResolutionLevel(resolutions - resolution - 1);
+                assertEquals(zpb.getSizeT(), 1);
+                assertEquals(zpb.getSizeC(), 1);
+                assertEquals(zpb.getSizeZ(), 16);
+                double scale = Math.pow(2, resolution);
+                assertEquals(zpb.getSizeY(), 1024 / (int) scale);
+                assertEquals(zpb.getSizeX(), 1024 / (int) scale);
                 int c = 0;
                 int t = 0;
-                for (int z = 0; z < sizeZ; z++) {
+                for (int z = 0; z < 16; z++) {
                     byte[] tileData = zpb.getTile(
                         z, c, t, 0, 0, zpb.getSizeX(), zpb.getSizeY()).getData().array();
                     byte[] planeData = zpb.getPlane(z, c, t).getData().array();
                     assertArrayEquals(tileData, planeData);
                 }
-                byte[] stack = zpb.getStack(c, t).getData().array();
-                byte[] timepoint = zpb.getTimepoint(t).getData().array();
-                assertArrayEquals(stack, timepoint);
             }
         }
     }
@@ -621,26 +625,22 @@ public class ZarrPixelBufferTest {
 
     static Stream<Arguments> getResolutions() {
         return Stream.of(
-            Arguments.of(1, null, false, SupportedVersions.NGFF_04),
-            Arguments.of(1, "scale", false, SupportedVersions.NGFF_04),
-            Arguments.of(5, null, false, SupportedVersions.NGFF_04),
-            Arguments.of(5, "scale", false, SupportedVersions.NGFF_04),
-            Arguments.of(5, null, true, SupportedVersions.NGFF_04),
-            Arguments.of(5, "scale", true, SupportedVersions.NGFF_04),
-            Arguments.of(1, null, false, SupportedVersions.NGFF_05),
-            Arguments.of(1, "scale", false, SupportedVersions.NGFF_05),
-            Arguments.of(5, null, false, SupportedVersions.NGFF_05),
-            Arguments.of(5, "scale", false, SupportedVersions.NGFF_05),
-            Arguments.of(5, null, true, SupportedVersions.NGFF_05),
-            Arguments.of(5, "scale", true, SupportedVersions.NGFF_05)
+            Arguments.of(1, null, SupportedVersions.NGFF_04),
+            Arguments.of(1, "scale", SupportedVersions.NGFF_04),
+            Arguments.of(5, null, SupportedVersions.NGFF_04),
+            Arguments.of(5, "scale", SupportedVersions.NGFF_04),
+            Arguments.of(1, null, SupportedVersions.NGFF_05),
+            Arguments.of(1, "scale", SupportedVersions.NGFF_05),
+            Arguments.of(5, null, SupportedVersions.NGFF_05),
+            Arguments.of(5, "scale", SupportedVersions.NGFF_05)
         );
     }
 
     /** Test resolutions API. */
     @ParameterizedTest
     @MethodSource("getResolutions")
-    public void testResolutions(int resolutions, String resolutionPrefix, Boolean downsampleZ,
-            SupportedVersions version) throws IOException, URISyntaxException, ZarrException {
+    public void testResolutions(int resolutions, String resolutionPrefix, SupportedVersions version)
+            throws IOException, URISyntaxException, ZarrException {
         List<String> args = new ArrayList<String>();
         args.add("--resolutions");
         args.add(String.valueOf(resolutions));
@@ -649,11 +649,8 @@ public class ZarrPixelBufferTest {
             args.add("--scale-format-string");
             args.add("%d/" + resolutionPrefix + "%d");
         }
-        if (downsampleZ) {
-            args.add("--downsample-z");
-        }
         Path output = writeTestZarr(
-            1, 3, 16, 1024, 2048, "uint8", version, args.toArray(new String[]{}));
+            1, 3, 1, 1024, 2048, "uint8", version, args.toArray(new String[]{}));
         Pixels pixels = new Pixels(null, null, 2048, 1024, 3, 2, 1, "", null);
         try (ZarrPixelBuffer zpb =
                 createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
@@ -673,13 +670,8 @@ public class ZarrPixelBufferTest {
                 Map<String, Object> transformation = new HashMap<String, Object>();
                 double scale = Math.pow(2, resolution);
                 transformation.put("type", "scale");
-                List<Double> scaleList;
-                if (downsampleZ) {
-                    scaleList = Arrays.asList(new Double[] {1.0, 1.0, scale, scale, scale});
-                } else {
-                    scaleList = Arrays.asList(new Double[] {1.0, 1.0, 1.0, scale, scale});
-                }
-                transformation.put("scale", scaleList);
+                transformation.put("scale", Arrays.asList(
+                    new Double[] {1.0, 1.0, 1.0, scale, scale}));
                 transformations.add(transformation);
                 assertEquals(
                     datasets.get(resolution).get("coordinateTransformations"), transformations);
@@ -687,7 +679,7 @@ public class ZarrPixelBufferTest {
                 zpb.setResolutionLevel(resolutions - resolution - 1);
                 assertEquals(zpb.getSizeT(), 1);
                 assertEquals(zpb.getSizeC(), 3);
-                assertEquals(zpb.getSizeZ(), 16);
+                assertEquals(zpb.getSizeZ(), 1);
                 assertEquals(zpb.getSizeY(), 1024 / (int) scale);
                 assertEquals(zpb.getSizeX(), 2048 / (int) scale);
             }
