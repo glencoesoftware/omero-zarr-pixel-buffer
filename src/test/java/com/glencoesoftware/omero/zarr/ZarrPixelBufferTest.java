@@ -397,6 +397,51 @@ public class ZarrPixelBufferTest {
         }
     }
 
+
+    static Stream<Arguments> getZDownsampledDimensions() {
+        return Stream.of(
+            Arguments.of("uint8", SupportedVersions.NGFF_04),
+            Arguments.of("float", SupportedVersions.NGFF_04),
+            Arguments.of("uint8", SupportedVersions.NGFF_05),
+            Arguments.of("float", SupportedVersions.NGFF_04)
+        );
+    }
+
+    /**
+     * Test datasets with resolution prefix.
+     */
+    @ParameterizedTest
+    @MethodSource("getZDownsampledDimensions")
+    public void testPixelsZDownsampled(String pixelType, SupportedVersions version)
+            throws IOException, URISyntaxException, ZarrException {
+        int resolutions = 3;
+        Path output = writeTestZarr(
+            1, 1, 16, 1024, 1024, pixelType, version, "--downsample-z",
+              "--resolutions", String.valueOf(resolutions));
+        Pixels pixels = new Pixels(null, null, 1024, 1024, 16, 1, 1, "", null);
+        try (ZarrPixelBuffer zpb = createPixelBuffer(pixels, output.resolve("0"), 1024, 1024)) {
+            assertPixels(zpb, 1024, 1024, 16, 1, 1, pixelType, "XYZCT");
+            for (int resolution = 0; resolution < resolutions; resolution++) {
+                zpb.setResolutionLevel(resolutions - resolution - 1);
+                assertEquals(zpb.getSizeT(), 1);
+                assertEquals(zpb.getSizeC(), 1);
+                assertEquals(zpb.getSizeZ(), 16);
+                double scale = Math.pow(2, resolution);
+                assertEquals(zpb.getSizeY(), 1024 / (int) scale);
+                assertEquals(zpb.getSizeX(), 1024 / (int) scale);
+                int c = 0;
+                int t = 0;
+                for (int z = 0; z < 16; z++) {
+                    byte[] tileData = zpb.getTile(
+                        z, c, t, 0, 0, zpb.getSizeX(), zpb.getSizeY()).getData().array();
+                    byte[] planeData = zpb.getPlane(z, c, t).getData().array();
+                    assertArrayEquals(tileData, planeData);
+                }
+            }
+        }
+    }
+
+
     static Stream<Arguments> getDimensionOrders() {
         return Stream.of(
             Arguments.of(128, 64, 2, 3, 4, "uint8", "XYZCT", SupportedVersions.NGFF_04),
